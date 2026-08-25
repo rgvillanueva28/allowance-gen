@@ -499,7 +499,6 @@ def add_manual_receipt():
         
         # Get current receipt data
         receipt_data = session.get('receipt_data', [])
-        next_num = len(receipt_data) + 1
         
         # Save the image
         job_folder = OUTPUT_FOLDER / job_id
@@ -507,6 +506,19 @@ def add_manual_receipt():
         originals_dir = job_folder / 'originals'
         receipts_dir.mkdir(exist_ok=True)
         originals_dir.mkdir(exist_ok=True)
+        
+        # Generate a unique receipt number based on existing files in the
+        # receipts/originals directories. Using the array length (len + 1) is
+        # unsafe after removals because leftover files can collide, producing
+        # broken/duplicated images.
+        import re
+        existing_nums = []
+        for d in (receipts_dir, originals_dir):
+            for f in d.glob('receipt_*.png'):
+                m = re.match(r'receipt_(\d+)\.png', f.name)
+                if m:
+                    existing_nums.append(int(m.group(1)))
+        next_num = (max(existing_nums) + 1) if existing_nums else 1
         
         filename = f"receipt_{next_num}.png"
         
@@ -938,14 +950,28 @@ def save_crops():
                 'id': receipt_info['id'],
                 'source': receipt_info.get('id', receipt_info['filename'])
             })
+            
+            # Persist the applied crop/rotation onto the receipt so the crop
+            # editor re-opens with the previously saved region instead of
+            # resetting to the original bounding box.
+            receipt_info['crop'] = {
+                'x': crop_data.get('x', 0),
+                'y': crop_data.get('y', 0),
+                'width': crop_data.get('width', 1),
+                'height': crop_data.get('height', 1)
+            }
+            receipt_info['rotation'] = int(rotations.get(str(idx), 0))
         
         # Regenerate PDF with cropped images
         pdf_path = OUTPUT_FOLDER / job_id / 'selected_receipts.pdf'
         generate_pdf_from_receipts(processed_receipts, str(pdf_path))
         
-        # Update metadata with crop information
+        # Update session and metadata with crop information
+        session['receipt_data'] = receipt_data
+        
         metadata = load_job_metadata(job_id)
         if metadata:
+            metadata['receipt_data'] = receipt_data
             metadata['last_modified'] = datetime.now().isoformat()
             metadata['crops_applied'] = True
             save_job_metadata(job_id, metadata)

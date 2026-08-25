@@ -311,10 +311,19 @@
     const ctx = canvas.getContext('2d');
     const cropBox = document.getElementById('crop-box');
     
-    // Initialize crop data from Gemini AI bounding boxes
+    // Initialize crop data from any previously saved crop (persisted across
+    // re-crops), falling back to the Gemini AI bounding box, then full image.
     receipts.forEach((receipt, idx) => {
-        // If receipt has a bounding box from AI, use it as initial crop
-        if (receipt.box && Array.isArray(receipt.box) && receipt.box.length === 4) {
+        if (receipt.crop && typeof receipt.crop === 'object' &&
+            'x' in receipt.crop && 'width' in receipt.crop) {
+            // Previously saved crop (normalized 0-1, relative to original)
+            cropData[idx] = {
+                x: receipt.crop.x,
+                y: receipt.crop.y,
+                width: receipt.crop.width,
+                height: receipt.crop.height
+            };
+        } else if (receipt.box && Array.isArray(receipt.box) && receipt.box.length === 4) {
             // Box format: [ymin, xmin, ymax, xmax] with 0-1000 scale
             const [ymin, xmin, ymax, xmax] = receipt.box;
             cropData[idx] = {
@@ -327,7 +336,7 @@
             // Default to full image
             cropData[idx] = { x: 0, y: 0, width: 1, height: 1 };
         }
-        rotation[idx] = 0;
+        rotation[idx] = (receipt.rotation && typeof receipt.rotation === 'number') ? receipt.rotation : 0;
     });
     
     function loadReceipt(index) {

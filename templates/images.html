@@ -98,6 +98,27 @@
         </form>
     </div>
 
+    <!-- AI Receipt Upload Section -->
+    <div class="ai-receipt-section">
+        <h3>🤖 Add Receipt using AI</h3>
+        <p class="subtitle">Upload an image and let Gemini detect the amount and auto-crop the receipt (no manual entry needed)</p>
+        
+        <form id="ai-receipt-form" class="manual-form">
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="ai-image">Receipt Image</label>
+                    <input type="file" id="ai-image" accept="image/*" required>
+                </div>
+                <div class="form-group">
+                    <button type="submit" class="btn btn-primary" id="add-ai-btn">
+                        <span class="btn-icon">🤖</span>
+                        Detect & Add
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+
     <div class="action-buttons">
         <a href="{{ url_for('results') }}" class="btn btn-secondary">
             <span class="btn-icon">←</span>
@@ -383,6 +404,19 @@
     .manual-receipt-section h3 {
         margin: 0 0 0.5rem 0;
         color: #1976D2;
+    }
+    
+    .ai-receipt-section {
+        margin: 2rem 0 2rem 0;
+        padding: 2rem;
+        background: linear-gradient(135deg, #ede7f6 0%, #d1c4e9 100%);
+        border-radius: 10px;
+        border: 2px dashed #7E57C2;
+    }
+    
+    .ai-receipt-section h3 {
+        margin: 0 0 0.5rem 0;
+        color: #5E35B1;
     }
     
     .manual-form {
@@ -758,6 +792,66 @@
         } finally {
             btn.disabled = false;
             btn.innerHTML = '<span class=\"btn-icon\">➕</span> Add Receipt';
+        }
+    });
+    
+    // AI receipt upload (Gemini detects amount + auto-crops)
+    document.getElementById('ai-receipt-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        
+        const fileInput = document.getElementById('ai-image');
+        const btn = document.getElementById('add-ai-btn');
+        
+        if (!fileInput.files[0]) {
+            await AppModal.alert('Please select an image', { title: 'Missing Image', type: 'warning' });
+            return;
+        }
+        
+        // Disable button
+        btn.disabled = true;
+        btn.innerHTML = '<span class=\"btn-icon\">⏳</span> Detecting...';
+        
+        try {
+            const formData = new FormData();
+            formData.append('receipt_image', fileInput.files[0]);
+            
+            const response = await fetch('/add-ai-receipt', {
+                method: 'POST',
+                body: formData
+            });
+            
+            const result = await response.json();
+            
+            if (result.success) {
+                // Append a card for each detected receipt
+                result.receipts.forEach((receipt) => {
+                    const index = receipts.length;
+                    const newCard = createReceiptCard(receipt, index);
+                    document.getElementById('images-grid').insertAdjacentHTML('beforeend', newCard);
+                    receipts.push(receipt);
+                    originalAmounts[index] = receipt.amount;
+                });
+                
+                // Update totals
+                updateTotals(result.new_total, targetAmount);
+                
+                // Reset form
+                fileInput.value = '';
+                
+                const count = result.receipts.length;
+                await AppModal.alert(
+                    `${count} receipt${count > 1 ? 's' : ''} detected and added successfully!` +
+                    (count > 1 ? ' You can edit individual amounts after.' : ''),
+                    { title: 'Receipt Added', type: 'success' }
+                );
+            } else {
+                await AppModal.alert('Error: ' + result.error, { title: 'Add Failed', type: 'error' });
+            }
+        } catch (error) {
+            await AppModal.alert('Error adding receipt: ' + error, { title: 'Add Failed', type: 'error' });
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = '<span class=\"btn-icon\">🤖</span> Detect & Add';
         }
     });
     

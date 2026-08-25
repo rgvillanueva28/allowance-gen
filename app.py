@@ -581,6 +581,140 @@ def add_manual_receipt():
         return jsonify({'success': False, 'error': str(e)})
 
 
+@app.route('/add-ai-receipt', methods=['POST'])
+def add_ai_receipt():
+    """Add a receipt to an existing job by letting Gemini detect the amount and crop."""
+    try:
+        job_id = session.get('job_id')
+        if not job_id:
+            return jsonify({'success': False, 'error': 'Session expired'})
+
+        if 'receipt_image' not in request.files:
+            return jsonify({'success': False, 'error': 'No image provided'})
+
+        file = request.files['receipt_image']
+
+        if file.filename == '':
+            return jsonify({'success': False, 'error': 'No file selected'})
+
+        if not allowed_file(file.filename):
+            return jsonify({'success': False, 'error': 'Invalid file type'})
+
+        # Save the upload to a temp file so Gemini can read it
+        job_folder = OUTPUT_FOLDER / job_id
+        job_folder.mkdir(exist_ok=True)
+        temp_dir = job_folder / 'temp'
+        temp_dir.mkdir(exist_ok=True)
+        temp_filename = f"ai_upload_{uuid.uuid4().hex}{Path(file.filename).suffix}"
+        temp_path = temp_dir / temp_filename
+        file.save(str(temp_path))
+
+        # Get current receipt data
+        receipt_data = session.get('receipt_data', [])
+
+        # Prepare save locations
+        receipts_dir = job_folder / 'receipts'
+        originals_dir = job_folder / 'originals'
+        receipts_dir.mkdir(exist_ok=True)
+        originals_dir.mkdir(exist_ok=True)
+
+        # Determine the next receipt number from existing files (collision-safe)
+        import re
+        existing_nums = []
+        for d in (receipts_dir, originals_dir):
+            for f in d.glob('receipt_*.png'):
+                m = re.match(r'receipt_(\d+)\.png', f.name)
+                if m:
+                    existing_nums.append(int(m.group(1)))
+        next_num = (max(existing_nums) + 1) if existing_nums else 1
+
+        # Run Gemini to detect amount(s) + bounding box(es)
+        settings = load_settings()
+        gemini_model = settings.get('gemini_model', 'gemini-3-flash-preview')
+        detected = process_receipts_with_gemini([str(temp_path)], model=gemini_model)
+
+        if not detected:
+            # Clean up temp upload
+            try:
+                temp_path.unlink()
+            except Exception:
+                pass
+            return jsonify({
+                'success': False,
+                'error': 'No receipt detected in the image. Try the manual option instead.'
+            })
+
+        added_receipts = []
+        for receipt in detected:
+            # Save the cropped (AI) image to receipts dir
+            img = receipt['image']
+            if img.mode not in ('RGB', 'L'):
+                img = img.convert('RGB')
+
+            # Auto-rotate landscape to portrait for PDF consistency
+            img_width, img_height = img.size
+            if img_width > img_height:
+                img = img.rotate(90, expand=True)
+                print(f"[Job {job_id}] Auto-rotated AI receipt_{next_num} from landscape to portrait")
+
+            receipt_path = receipts_dir / f"receipt_{next_num}.png"
+            img.save(str(receipt_path))
+
+            # Save the pristine original upload to originals dir
+            original_upload = Image.open(temp_path)
+            if original_upload.mode not in ('RGB', 'L'):
+                original_upload = original_upload.convert('RGB')
+            original_path = originals_dir / f"receipt_{next_num}.png"
+            original_upload.save(str(original_path))
+
+            new_receipt = {
+                'filename': f"receipt_{next_num}.png",
+                'amount': receipt['amount'],
+                'id': f'ai_{next_num}',
+                'box': receipt.get('box', [0, 0, 1000, 1000]),
+                'file_id': f'ai_{next_num}'
+            }
+            receipt_data.append(new_receipt)
+            added_receipts.append(new_receipt)
+            next_num += 1
+
+        # Clean up temp upload
+        try:
+            temp_path.unlink()
+        except Exception:
+            pass
+
+        # Update session + totals
+        session['receipt_data'] = receipt_data
+        session['selected_count'] = len(receipt_data)
+        session['total_receipts'] = len(receipt_data)
+        new_total = sum(r['amount'] for r in receipt_data)
+        session['selected_total'] = new_total
+
+        # Update metadata
+        metadata = load_job_metadata(job_id)
+        if metadata:
+            metadata['total_receipts'] = len(receipt_data)
+            metadata['selected_count'] = len(receipt_data)
+            metadata['selected_total'] = new_total
+            metadata['receipt_data'] = receipt_data
+            metadata['last_modified'] = datetime.now().isoformat()
+            save_job_metadata(job_id, metadata)
+
+        print(f"[Job {job_id}] Added {len(added_receipts)} receipt(s) via AI, total: {get_currency_symbol()}{new_total:.2f}")
+
+        return jsonify({
+            'success': True,
+            'receipts': added_receipts,
+            'new_total': new_total,
+            'new_count': len(receipt_data)
+        })
+
+    except Exception as e:
+        print(f"Error adding AI receipt: {e}")
+        return jsonify({'success': False, 'error': str(e)})
+
+
 @app.route('/regenerate-pdf', methods=['POST'])
 def regenerate_pdf():
     """Regenerate PDF with current receipt data (after amount edits or additions)."""

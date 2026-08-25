@@ -36,6 +36,7 @@
                 <button id="rotate-right" class="btn btn-secondary">↻ Rotate Right</button>
                 <span class="current-receipt-info">
                     Receipt <span id="current-index">1</span> of {{ receipts|length }}
+                    <span id="current-amount" class="current-amount-badge"></span>
                 </span>
             </div>
             
@@ -184,6 +185,19 @@
         margin-left: auto;
         font-weight: 600;
         color: #666;
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+    }
+
+    .current-amount-badge {
+        background: #4CAF50;
+        color: white;
+        padding: 4px 12px;
+        border-radius: 16px;
+        font-size: 1rem;
+        font-weight: 700;
+        box-shadow: 0 2px 6px rgba(0,0,0,0.2);
     }
 
     .canvas-wrapper {
@@ -302,6 +316,7 @@
 <script>
     const receipts = {{ receipts|tojson }};
     const jobId = "{{ job_id }}";
+    const currency_symbol = "{{ currency_symbol }}";
     let currentIndex = 0;
     let cropData = {};
     let currentImage = null;
@@ -348,6 +363,11 @@
             item.classList.toggle('active', idx === index);
         });
         document.getElementById('current-index').textContent = index + 1;
+        // Show the active receipt's amount while cropping
+        const amountBadge = document.getElementById('current-amount');
+        if (amountBadge && receipt.amount !== undefined) {
+            amountBadge.textContent = `${currency_symbol}${parseFloat(receipt.amount).toFixed(2)}`;
+        }
         
         // Load original image (pristine, uncropped version)
         const img = new Image();
